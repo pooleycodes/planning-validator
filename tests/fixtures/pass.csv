@@ -1,0 +1,4 @@
+reference,name,organisation,geometry,start-date,end-date,documentation-url
+CA01,Market Square,local-authority:DEMO,"POLYGON((-1.10 52.60,-1.09 52.60,-1.09 52.61,-1.10 52.61,-1.10 52.60))",1975-04-01,,https://example.gov.uk/ca/market-square
+CA02,Riverside,local-authority:DEMO,"POLYGON((-1.12 52.62,-1.11 52.62,-1.11 52.63,-1.12 52.63,-1.12 52.62))",1981-06-15,,https://example.gov.uk/ca/riverside
+CA12,Castle Hill,local-authority:DEMO,"MULTIPOLYGON(((-1.20 52.60,-1.19 52.60,-1.19 52.61,-1.20 52.61,-1.20 52.60)))",1978-08-08,,https://example.gov.uk/ca/castle-hill

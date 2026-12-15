@@ -1,3 +1,10 @@
+from pathlib import Path
+
+import pytest
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+
+
 def upload(client, content: bytes):
     return client.post("/checks", files={"file": ("data.csv", content, "text/csv")})
 
@@ -70,3 +77,44 @@ def test_missing_columns_fail_with_issues_not_error(client):
     assert body["error"] is None
     assert body["summary"] is None
     assert {issue["field"] for issue in body["issues"]} == {"organisation", "geometry"}
+
+
+# ---------- Fixture files, end to end ----------
+
+
+@pytest.mark.parametrize(
+    ("filename", "status", "summary", "issue_types"),
+    [
+        ("pass.csv", "complete", {"total_rows": 3, "valid_rows": 3, "errors": 0, "warnings": 0}, set()),
+        (
+            "conservation-area-sample.csv",
+            "complete",
+            {"total_rows": 12, "valid_rows": 3, "errors": 10, "warnings": 1},
+            {
+                "unexpected_column",
+                "missing_value",
+                "duplicate_reference",
+                "invalid_organisation",
+                "invalid_geometry",
+                "outside_bounds",
+                "invalid_date",
+                "end_before_start",
+                "invalid_url",
+            },
+        ),
+        ("missing-columns.csv", "failed", None, {"missing_column"}),
+    ],
+    ids=["clean-file", "row-errors", "missing-columns"],
+)
+def test_fixture_files_end_to_end(client, filename, status, summary, issue_types):
+    content = (FIXTURES / filename).read_bytes()
+
+    body = get_check(client, upload(client, content))
+
+    assert body["status"] == status
+    assert body["error"] is None
+    if summary is None:
+        assert body["summary"] is None
+    else:
+        assert {key: body["summary"][key] for key in summary} == summary
+    assert {issue["type"] for issue in body["issues"]} == issue_types
