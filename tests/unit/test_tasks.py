@@ -10,6 +10,7 @@ from planning_validator.tasks import read_csv
         (b"", "empty_file"),
         (b"   \n", "empty_file"),
         ("reference,name\n".encode("utf-16"), "invalid_encoding"),
+        (b"reference,geometry\nCA01," + b"x" * 200_000 + b"\n", "malformed_csv"),
     ],
 )
 def test_unreadable_file_raises_one_file_issue(content, issue_type):
