@@ -58,3 +58,15 @@ def test_unknown_check_returns_404(client):
 
 def test_missing_file_returns_422(client):
     assert client.post("/checks").status_code == 422
+
+
+# A missing column stops the check: reported in issues, error stays empty
+
+
+def test_missing_columns_fail_with_issues_not_error(client):
+    body = get_check(client, upload(client, b"reference,name\nCA01,Market Square\n"))
+
+    assert body["status"] == "failed"
+    assert body["error"] is None
+    assert body["summary"] is None
+    assert {issue["field"] for issue in body["issues"]} == {"organisation", "geometry"}

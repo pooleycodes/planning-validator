@@ -5,8 +5,8 @@ import logging
 from fastapi import BackgroundTasks
 
 from planning_validator import database
-from planning_validator.pipeline import InvalidFileError, Row, run_pipeline
-from planning_validator.schemas import Check, CheckStatus, Issue, Severity
+from planning_validator.pipeline import InvalidFileError, Row, make_issue, run_pipeline
+from planning_validator.schemas import Check, CheckStatus
 
 logger = logging.getLogger(__name__)
 
@@ -24,11 +24,14 @@ def run_check(check_id: str, content: bytes) -> None:
         # Main business logic now
         summary, issues = run_pipeline(columns, rows)
     except InvalidFileError as exc:
+        # For errors that mean the pipeline should not proceed
         database.update_check(check_id, CheckStatus.FAILED, issues=exc.issues)
     except Exception:
         logger.exception("Check %s failed unexpectedly", check_id)
         database.update_check(
-            check_id, CheckStatus.FAILED, error="Something went wrong while running the pipeline"
+            check_id,
+            CheckStatus.FAILED,
+            error="Something went wrong while checking the file. Try again later.",
         )
     else:
         database.update_check(check_id, CheckStatus.COMPLETE, summary=summary, issues=issues)
@@ -37,19 +40,11 @@ def run_check(check_id: str, content: bytes) -> None:
 def read_csv(content: bytes) -> tuple[list[str], list[Row]]:
     """Turn uploaded bytes into (columns, rows). Raises InvalidFileError if unreadable."""
     if not content.strip():
-        raise InvalidFileError([file_issue("empty_file", "The file is empty")])
+        raise InvalidFileError([make_issue(1, "file", "empty_file", "The file is empty")])
     try:
         reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
         return list(reader.fieldnames or []), list(reader)
     except UnicodeDecodeError as exc:
-        raise InvalidFileError(
-            [file_issue("invalid_encoding", "The file must be UTF-8 encoded")]
-        ) from exc
+        raise InvalidFileError([make_issue(1, "file", "invalid_encoding", "The file must be UTF-8 encoded")]) from exc
     except csv.Error as exc:
-        raise InvalidFileError(
-            [file_issue("malformed_csv", "The file could not be read as a CSV")]
-        ) from exc
-
-
-def file_issue(issue_type: str, message: str) -> Issue:
-    return Issue(row=1, field="file", type=issue_type, severity=Severity.ERROR, message=message)
+        raise InvalidFileError([make_issue(1, "file", "malformed_csv", "The file could not be read as a CSV")]) from exc

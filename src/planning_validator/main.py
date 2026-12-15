@@ -20,9 +20,7 @@ app = FastAPI(title="Conservation area checker", lifespan=lifespan)
 
 
 @app.post("/checks", status_code=202)
-async def create_check(
-    file: UploadFile, background_tasks: BackgroundTasks, response: Response
-) -> CheckCreated:
+async def create_check(file: UploadFile, background_tasks: BackgroundTasks, response: Response) -> CheckCreated:
     content = await file.read()
     check = submit_check(content, background_tasks)
     response.headers["Location"] = f"/checks/{check.id}"
