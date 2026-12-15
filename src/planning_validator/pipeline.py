@@ -1,8 +1,21 @@
 import re
 from datetime import date
+from urllib.parse import urlparse
+
+import shapely
+from shapely.errors import ShapelyError
 
 from planning_validator.schemas import Issue, Severity, Summary
-from planning_validator.spec import DATE_PATTERN, ISSUE_SEVERITY, KNOWN_COLUMNS, ORGANISATION_PATTERN, REQUIRED_COLUMNS
+from planning_validator.spec import (
+    DATE_PATTERN,
+    ENGLAND_BOUNDS,
+    GEOMETRY_TYPES,
+    ISSUE_SEVERITY,
+    KNOWN_COLUMNS,
+    ORGANISATION_PATTERN,
+    REQUIRED_COLUMNS,
+    URL_SCHEMES,
+)
 
 Row = dict[str, str | None]
 CleanRow = dict[str, str]
@@ -122,8 +135,42 @@ def check_organisation(row: CleanRow, row_number: int) -> list[Issue]:
 
 
 def check_geometry(row: CleanRow, row_number: int) -> list[Issue]:
-    # TODO: missing value; parse WKT (invalid_wkt); Polygon/MultiPolygon, not empty, is_valid
-    # (invalid_geometry); within ENGLAND_BOUNDS (outside_bounds)
+    text = row["geometry"]
+    # Empty
+    if not text:
+        return [make_issue(row_number, "geometry", "missing_value", "Enter a geometry")]
+
+    # Shapely convert it
+    try:
+        geometry = shapely.from_wkt(text)
+    except ShapelyError:
+        return [make_issue(row_number, "geometry", "invalid_wkt", "The geometry is not valid WKT")]
+
+    # Valid geom type
+    if geometry.geom_type not in GEOMETRY_TYPES:
+        return [
+            make_issue(
+                row_number,
+                "geometry",
+                "invalid_geometry",
+                f"The geometry must be a POLYGON or MULTIPOLYGON, not {geometry.geom_type.upper()}",
+            )
+        ]
+    # Check polygon not empty, and geometry possible
+    if geometry.is_empty or not geometry.is_valid:
+        reason = "it is empty" if geometry.is_empty else shapely.is_valid_reason(geometry)
+        return [make_issue(row_number, "geometry", "invalid_geometry", f"The geometry is not a valid shape: {reason}")]
+    # check in england
+    if not ENGLAND_BOUNDS.covers(geometry):
+        return [
+            make_issue(
+                row_number,
+                "geometry",
+                "outside_bounds",
+                "The geometry must be within England (longitude -6.5 to 2.0, latitude 49.8 to 55.9). "
+                "Check the coordinates are in longitude, latitude order",
+            )
+        ]
     return []
 
 
@@ -156,7 +203,19 @@ def check_dates(row: CleanRow, row_number: int) -> list[Issue]:
 
 
 def check_url(row: CleanRow, row_number: int) -> list[Issue]:
-    # TODO: optional; http or https with a host (invalid_url)
+    url = row["documentation-url"]
+    if not url:
+        return []
+    parsed = urlparse(url)
+    if parsed.scheme not in URL_SCHEMES or not parsed.netloc:
+        return [
+            make_issue(
+                row_number,
+                "documentation-url",
+                "invalid_url",
+                f"The documentation-url '{url}' must be a full http or https web address",
+            )
+        ]
     return []
 
 

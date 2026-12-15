@@ -32,6 +32,7 @@ ISSUE_SEVERITY = {
     "invalid_geometry": Severity.ERROR,
     "outside_bounds": Severity.ERROR,
     "invalid_date": Severity.ERROR,
+    "invalid_wkt": Severity.ERROR,
     "end_before_start": Severity.ERROR,
     "invalid_url": Severity.ERROR,
 }

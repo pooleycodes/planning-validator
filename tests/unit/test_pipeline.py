@@ -2,15 +2,20 @@ import pytest
 
 from planning_validator.pipeline import (
     InvalidFileError,
+    Summary,
     check_columns,
     check_dates,
+    check_geometry,
     check_name,
     check_organisation,
     check_reference,
     check_rows,
+    check_url,
     normalise,
+    run_pipeline,
 )
 from planning_validator.spec import KNOWN_COLUMNS, REQUIRED_COLUMNS
+from planning_validator.tasks import read_csv
 
 VALID_ROW = {
     "reference": "CA01",
@@ -224,3 +229,91 @@ def test_end_before_start_message_shows_both_dates():
     assert issue.row == 10
     assert "2005-01-01" in issue.message
     assert "2010-05-01" in issue.message
+
+
+# ---------- check_url ----------
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("", []),
+        ("https://example.gov.uk/ca/market-square", []),
+        ("http://example.gov.uk", []),
+        ("not-a-url", ["invalid_url"]),
+        ("example.gov.uk/ca", ["invalid_url"]),
+        ("ftp://example.gov.uk", ["invalid_url"]),
+        ("https://", ["invalid_url"]),
+    ],
+    ids=["empty", "https", "http", "no-scheme-or-host", "no-scheme", "wrong-scheme", "no-host"],
+)
+def test_check_url(url, expected):
+    issues = check_url(row(**{"documentation-url": url}), 2)
+
+    assert [i.type for i in issues] == expected
+
+
+# ---------- check_geometry ----------
+
+SQUARE = "POLYGON((-1.10 52.60,-1.09 52.60,-1.09 52.61,-1.10 52.61,-1.10 52.60))"
+
+
+@pytest.mark.parametrize(
+    ("geometry", "expected"),
+    [
+        (SQUARE, []),
+        (f"MULTIPOLYGON((({SQUARE[9:-2]})))", []),
+        ("", ["missing_value"]),
+        ("POLYGON((garbage))", ["invalid_wkt"]),
+        ("not a shape", ["invalid_wkt"]),
+        ("POINT(-1.10 52.60)", ["invalid_geometry"]),
+        ("POLYGON((-1.10 52.60,-1.09 52.60,-1.10 52.60))", ["invalid_geometry"]),
+        ("POLYGON((0 0,1 1,1 0,0 1,0 0))", ["invalid_geometry"]),
+        ("POLYGON EMPTY", ["invalid_geometry"]),
+        ("POLYGON((52.60 -1.10,52.60 -1.09,52.61 -1.09,52.61 -1.10,52.60 -1.10))", ["outside_bounds"]),
+    ],
+    ids=[
+        "polygon",
+        "multipolygon",
+        "missing",
+        "bad-wkt",
+        "not-wkt",
+        "point",
+        "too-few-points",
+        "self-intersecting",
+        "empty",
+        "lat-long-swapped",
+    ],
+)
+def test_check_geometry(geometry, expected):
+    issues = check_geometry(row(geometry=geometry), 2)
+
+    assert [i.type for i in issues] == expected
+
+
+def test_swapped_coordinates_message_hints_at_order():
+    [issue] = check_geometry(row(geometry="POLYGON((52.60 -1.10,52.60 -1.09,52.61 -1.09,52.61 -1.10,52.60 -1.10))"), 4)
+
+    assert "longitude, latitude order" in issue.message
+
+
+# ---------- whole pipeline: the brief's sample file ----------
+
+
+def test_sample_file_gives_expected_results(sample_csv):
+    summary, issues = run_pipeline(*read_csv(sample_csv))
+
+    assert summary == Summary(total_rows=12, valid_rows=3, invalid_rows=9, errors=10, warnings=1)
+    assert [(i.row, i.field, i.type) for i in issues] == [
+        (1, "ward", "unexpected_column"),
+        (4, "geometry", "outside_bounds"),
+        (5, "reference", "missing_value"),
+        (6, "reference", "duplicate_reference"),
+        (7, "geometry", "invalid_geometry"),
+        (8, "start-date", "invalid_date"),
+        (9, "start-date", "invalid_date"),
+        (10, "end-date", "end_before_start"),
+        (11, "documentation-url", "invalid_url"),
+        (12, "name", "missing_value"),
+        (12, "organisation", "invalid_organisation"),
+    ]
