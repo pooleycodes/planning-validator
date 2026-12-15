@@ -1,7 +1,8 @@
-from planning_validator.schemas import Issue, Summary
+from planning_validator.schemas import Issue, Severity, Summary
 from planning_validator.spec import ISSUE_SEVERITY, KNOWN_COLUMNS, REQUIRED_COLUMNS
 
 Row = dict[str, str | None]
+CleanRow = dict[str, str]
 
 
 class InvalidFileError(Exception):
@@ -17,14 +18,10 @@ class InvalidFileError(Exception):
 
 def run_pipeline(columns: list[str], rows: list[Row]) -> tuple[Summary, list[Issue]]:
     issues = check_columns(columns)
-    summary = Summary(
-        total_rows=len(rows),
-        valid_rows=len(rows),
-        invalid_rows=0,
-        errors=0,
-        warnings=len(issues),
-    )
-    return summary, issues
+    clean_rows = normalise(rows)
+    row_issues, invalid_rows = check_rows(clean_rows)
+    issues.extend(row_issues)
+    return build_summary(len(rows), invalid_rows, issues), issues
 
 
 # ---------- Columns ----------
@@ -47,8 +44,99 @@ def check_columns(columns: list[str]) -> list[Issue]:
     ]
 
 
+# ---------- Normalise ----------
+
+
+def normalise(rows: list[Row]) -> list[CleanRow]:
+    """Give every row every known column, as a trimmed string ("" if missing)."""
+    return [{column: (row.get(column) or "").strip() for column in KNOWN_COLUMNS} for row in rows]
+
+
+# ---------- Rows ----------
+
+
+def check_rows(rows: list[CleanRow]) -> tuple[list[Issue], int]:
+    issues: list[Issue] = []
+    invalid_rows = 0
+    seen_references: dict[str, int] = {}  # reference -> row it first appeared on
+
+    for row_number, row in enumerate(rows, start=2):  # the header is row 1
+        row_issues = [
+            *check_reference(row, row_number, seen_references),
+            *check_name(row, row_number),
+            *check_organisation(row, row_number),
+            *check_geometry(row, row_number),
+            *check_dates(row, row_number),
+            *check_url(row, row_number),
+        ]
+        if any(issue.severity == Severity.ERROR for issue in row_issues):
+            invalid_rows += 1
+        issues.extend(row_issues)
+
+    return issues, invalid_rows
+
+
+# ---------- Field checks: each returns a list, empty if the value is fine ----------
+
+
+def check_reference(row: CleanRow, row_number: int, seen: dict[str, int]) -> list[Issue]:
+    reference = row["reference"]
+    if not reference:
+        return [make_issue(row_number, "reference", "missing_value", "Enter a reference")]
+    if reference in seen:
+        return [
+            make_issue(
+                row_number,
+                "reference",
+                "duplicate_reference",
+                f"The reference '{reference}' is already used on row {seen[reference]}",
+            )
+        ]
+    seen[reference] = row_number
+    return []
+
+
+def check_name(row: CleanRow, row_number: int) -> list[Issue]:
+    if not row["name"]:
+        return [make_issue(row_number, "name", "missing_value", "Enter a name")]
+    return []
+
+
+def check_organisation(row: CleanRow, row_number: int) -> list[Issue]:
+    # TODO: missing value; must fully match ORGANISATION_PATTERN
+    return []
+
+
+def check_geometry(row: CleanRow, row_number: int) -> list[Issue]:
+    # TODO: missing value; parse WKT (invalid_wkt); Polygon/MultiPolygon, not empty, is_valid
+    # (invalid_geometry); within ENGLAND_BOUNDS (outside_bounds)
+    return []
+
+
+def check_dates(row: CleanRow, row_number: int) -> list[Issue]:
+    # TODO: start-date and end-date optional; strict YYYY-MM-DD and a real date (invalid_date);
+    # end not before start, only if both are valid (end_before_start)
+    return []
+
+
+def check_url(row: CleanRow, row_number: int) -> list[Issue]:
+    # TODO: optional; http or https with a host (invalid_url)
+    return []
+
+
 # ---------- Summary and helpers ----------
 
 
 def make_issue(row: int, field: str, issue_type: str, message: str) -> Issue:
     return Issue(row=row, field=field, type=issue_type, severity=ISSUE_SEVERITY[issue_type], message=message)
+
+
+def build_summary(total_rows: int, invalid_rows: int, issues: list[Issue]) -> Summary:
+    errors = sum(1 for issue in issues if issue.severity == Severity.ERROR)
+    return Summary(
+        total_rows=total_rows,
+        valid_rows=total_rows - invalid_rows,
+        invalid_rows=invalid_rows,
+        errors=errors,
+        warnings=len(issues) - errors,
+    )
