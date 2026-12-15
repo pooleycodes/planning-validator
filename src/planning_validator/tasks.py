@@ -34,6 +34,7 @@ def run_check(check_id: str, content: bytes) -> None:
             error="Something went wrong while checking the file. Try again later.",
         )
     else:
+        logger.info("Check %s completed sucessfully", check_id)
         database.update_check(check_id, CheckStatus.COMPLETE, summary=summary, issues=issues)
 
 

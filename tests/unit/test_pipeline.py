@@ -1,6 +1,15 @@
 import pytest
 
-from planning_validator.pipeline import InvalidFileError, check_columns, check_name, check_reference, check_rows, normalise
+from planning_validator.pipeline import (
+    InvalidFileError,
+    check_columns,
+    check_dates,
+    check_name,
+    check_organisation,
+    check_reference,
+    check_rows,
+    normalise,
+)
 from planning_validator.spec import KNOWN_COLUMNS, REQUIRED_COLUMNS
 
 VALID_ROW = {
@@ -147,3 +156,71 @@ def test_check_rows(rows, expected_issues, expected_invalid):
 
     assert [(i.row, i.field, i.type) for i in issues] == expected_issues
     assert invalid_rows == expected_invalid
+
+
+# ---------- check_organisation ----------
+
+
+@pytest.mark.parametrize(
+    ("organisation", "expected"),
+    [
+        ("local-authority:DEMO", []),
+        ("local-authority:ABC123", []),
+        ("", ["missing_value"]),
+        ("DEMO", ["invalid_organisation"]),
+        ("local-authority:", ["invalid_organisation"]),
+        ("local-authority:demo", ["invalid_organisation"]),
+        ("local-authority:DEMO!", ["invalid_organisation"]),
+    ],
+    ids=["valid", "valid-digits", "missing", "no-prefix", "no-code", "lowercase", "trailing-junk"],
+)
+def test_check_organisation(organisation, expected):
+    issues = check_organisation(row(organisation=organisation), 2)
+
+    assert [i.type for i in issues] == expected
+
+
+# ---------- check_dates ----------
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ("", "", []),
+        ("1975-04-01", "", []),
+        ("2010-05-01", "2010-05-01", []),
+        ("2024-02-29", "", []),
+        ("31/03/1985", "", [("start-date", "invalid_date")]),
+        ("2001-02-30", "", [("start-date", "invalid_date")]),
+        ("2023-02-29", "", [("start-date", "invalid_date")]),
+        ("20010101", "", [("start-date", "invalid_date")]),
+        ("", "not-a-date", [("end-date", "invalid_date")]),
+        ("2010-05-01", "2005-01-01", [("end-date", "end_before_start")]),
+        ("bad", "2005-01-01", [("start-date", "invalid_date")]),
+    ],
+    ids=[
+        "both-empty",
+        "start-only",
+        "same-day",
+        "leap-day",
+        "uk-format",
+        "no-30-feb",
+        "not-leap-year",
+        "no-dashes",
+        "bad-end",
+        "end-before-start",
+        "no-compare-if-invalid",
+    ],
+)
+def test_check_dates(start, end, expected):
+    issues = check_dates(row(**{"start-date": start, "end-date": end}), 2)
+
+    assert [(i.field, i.type) for i in issues] == expected
+
+
+def test_end_before_start_message_shows_both_dates():
+    [issue] = check_dates(row(**{"start-date": "2010-05-01", "end-date": "2005-01-01"}), 10)
+
+    assert issue.row == 10
+    assert "2005-01-01" in issue.message
+    assert "2010-05-01" in issue.message

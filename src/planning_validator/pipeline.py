@@ -1,5 +1,8 @@
+import re
+from datetime import date
+
 from planning_validator.schemas import Issue, Severity, Summary
-from planning_validator.spec import ISSUE_SEVERITY, KNOWN_COLUMNS, REQUIRED_COLUMNS
+from planning_validator.spec import DATE_PATTERN, ISSUE_SEVERITY, KNOWN_COLUMNS, ORGANISATION_PATTERN, REQUIRED_COLUMNS
 
 Row = dict[str, str | None]
 CleanRow = dict[str, str]
@@ -103,7 +106,18 @@ def check_name(row: CleanRow, row_number: int) -> list[Issue]:
 
 
 def check_organisation(row: CleanRow, row_number: int) -> list[Issue]:
-    # TODO: missing value; must fully match ORGANISATION_PATTERN
+    organisation = row["organisation"]
+    if not organisation:
+        return [make_issue(row_number, "organisation", "missing_value", "Enter an organisation")]
+    if not re.fullmatch(ORGANISATION_PATTERN, organisation):
+        return [
+            make_issue(
+                row_number,
+                "organisation",
+                "invalid_organisation",
+                f"The organisation '{organisation}' must be in the format local-authority:<CODE>, for example local-authority:DEMO",
+            )
+        ]
     return []
 
 
@@ -114,9 +128,31 @@ def check_geometry(row: CleanRow, row_number: int) -> list[Issue]:
 
 
 def check_dates(row: CleanRow, row_number: int) -> list[Issue]:
-    # TODO: start-date and end-date optional; strict YYYY-MM-DD and a real date (invalid_date);
-    # end not before start, only if both are valid (end_before_start)
-    return []
+    issues = []
+    start = parse_date(row["start-date"])
+    end = parse_date(row["end-date"])
+
+    for field, parsed in (("start-date", start), ("end-date", end)):
+        if row[field] and parsed is None:
+            issues.append(
+                make_issue(
+                    row_number,
+                    field,
+                    "invalid_date",
+                    f"The {field} '{row[field]}' must be a real date in YYYY-MM-DD format",
+                )
+            )
+
+    if start and end and end < start:
+        issues.append(
+            make_issue(
+                row_number,
+                "end-date",
+                "end_before_start",
+                f"The end-date {row['end-date']} must not be before the start-date {row['start-date']}",
+            )
+        )
+    return issues
 
 
 def check_url(row: CleanRow, row_number: int) -> list[Issue]:
@@ -140,3 +176,13 @@ def build_summary(total_rows: int, invalid_rows: int, issues: list[Issue]) -> Su
         errors=errors,
         warnings=len(issues) - errors,
     )
+
+
+def parse_date(text: str) -> date | None:
+    """A date only if the text is strictly YYYY-MM-DD and a real calendar date."""
+    if not re.fullmatch(DATE_PATTERN, text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
